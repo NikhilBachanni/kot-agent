@@ -2,9 +2,9 @@
  * PLATORIA PRINT AGENT — CLOUDFLARE API CLIENT
  * =============================================
  * Typed client for Platoria Cloudflare Worker Print-Agent API.
- * Supports dynamic routing of /claim and /heartbeat between the main app
- * (in_app mode) and the dedicated Worker (dedicated_worker mode), while
- * keeping /config, /printing, and /ack on the main Platoria app.
+ * Supports dynamic routing of /claim, /heartbeat, /printing, and /ack between
+ * the main app (in_app mode) and the dedicated Worker (dedicated_worker mode),
+ * while fetching /api/print-agent/config from PLATORIA_API_URL.
  */
 
 import { ClaimedJob } from './payload-validator';
@@ -64,6 +64,8 @@ export interface AgentConfigApiResponse {
   routes?: {
     claimBaseUrl?: string | null;
     heartbeatBaseUrl?: string | null;
+    printingBaseUrl?: string | null;
+    ackBaseUrl?: string | null;
     printingPath?: string;
     ackPath?: string;
     claimPath?: string;
@@ -82,6 +84,8 @@ export class CloudflareClient {
 
   private activeMode: TransportMode = 'in_app';
   private dedicatedWorkerUrl: string | null = null;
+  private printingBaseUrl: string | null = null;
+  private ackBaseUrl: string | null = null;
   private lastConfigFetchedAt: number = 0;
   private configTtlMs: number;
   private configRefreshPromise: Promise<void> | null = null;
@@ -117,6 +121,22 @@ export class CloudflareClient {
   private getHeartbeatBaseUrl(): string {
     if (this.activeMode === 'dedicated_worker' && this.dedicatedWorkerUrl) {
       return this.dedicatedWorkerUrl;
+    }
+    return this.mainBaseUrl;
+  }
+
+  private getPrintingBaseUrl(): string {
+    if (this.activeMode === 'dedicated_worker') {
+      const target = this.printingBaseUrl || this.dedicatedWorkerUrl;
+      if (target) return target;
+    }
+    return this.mainBaseUrl;
+  }
+
+  private getAckBaseUrl(): string {
+    if (this.activeMode === 'dedicated_worker') {
+      const target = this.ackBaseUrl || this.dedicatedWorkerUrl;
+      if (target) return target;
     }
     return this.mainBaseUrl;
   }
@@ -192,6 +212,8 @@ export class CloudflareClient {
     }
 
     const rawWorkerUrl = (res.data.routes?.claimBaseUrl || res.data.dedicatedWorkerUrl || '').trim().replace(/\/+$/, '');
+    const rawPrintingUrl = (res.data.routes?.printingBaseUrl || rawWorkerUrl).trim().replace(/\/+$/, '');
+    const rawAckUrl = (res.data.routes?.ackBaseUrl || rawWorkerUrl).trim().replace(/\/+$/, '');
     const nextMode: TransportMode =
       res.data.mode === 'dedicated_worker' && rawWorkerUrl ? 'dedicated_worker' : 'in_app';
 
@@ -199,6 +221,8 @@ export class CloudflareClient {
 
     this.activeMode = nextMode;
     this.dedicatedWorkerUrl = rawWorkerUrl || null;
+    this.printingBaseUrl = nextMode === 'dedicated_worker' ? rawPrintingUrl || null : null;
+    this.ackBaseUrl = nextMode === 'dedicated_worker' ? rawAckUrl || null : null;
     this.lastConfigFetchedAt = Date.now();
 
     if (res.data.pollConfigSeconds && Number.isFinite(res.data.pollConfigSeconds)) {
@@ -285,14 +309,14 @@ export class CloudflareClient {
   }
 
   /**
-   * Reports that the local agent has started generating ESC/POS bytes and opening the spooler
-   * Always targets the main Platoria app.
+   * Reports that the local agent has started generating ESC/POS bytes and opening the spooler.
+   * Routes to the active transport (dedicated Worker in dedicated_worker mode, main app in in_app mode).
    */
   public async reportPrinting(jobId: string, agentId: string): Promise<PrintingApiResponse> {
     const res = await this.request<PrintingApiResponse>('/api/print-agent/printing', {
       method: 'POST',
       body: { jobId, agentId },
-      baseUrl: this.mainBaseUrl
+      baseUrl: this.getPrintingBaseUrl()
     });
 
     if (res.status === 409) {
@@ -303,8 +327,8 @@ export class CloudflareClient {
   }
 
   /**
-   * Acknowledges print outcome: SUBMITTED, FAILED, or NEEDS_REVIEW
-   * Always targets the main Platoria app.
+   * Acknowledges print outcome: SUBMITTED, FAILED, or NEEDS_REVIEW.
+   * Routes to the active transport (dedicated Worker in dedicated_worker mode, main app in in_app mode).
    */
   public async acknowledgeJob(
     jobId: string,
@@ -320,7 +344,7 @@ export class CloudflareClient {
         status,
         error: error ? error.slice(0, 500) : undefined
       },
-      baseUrl: this.mainBaseUrl
+      baseUrl: this.getAckBaseUrl()
     });
 
     return res.data;

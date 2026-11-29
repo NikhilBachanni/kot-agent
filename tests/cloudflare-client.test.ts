@@ -205,7 +205,9 @@ export async function runCloudflareTests() {
               dedicatedWorkerUrl: 'https://platoria-print-agent.workers.dev',
               routes: {
                 claimBaseUrl: currentMode === 'dedicated_worker' ? 'https://platoria-print-agent.workers.dev' : null,
-                heartbeatBaseUrl: currentMode === 'dedicated_worker' ? 'https://platoria-print-agent.workers.dev' : null
+                heartbeatBaseUrl: currentMode === 'dedicated_worker' ? 'https://platoria-print-agent.workers.dev' : null,
+                printingBaseUrl: currentMode === 'dedicated_worker' ? 'https://platoria-print-agent.workers.dev' : null,
+                ackBaseUrl: currentMode === 'dedicated_worker' ? 'https://platoria-print-agent.workers.dev' : null
               },
               pollConfigSeconds: 30
             }),
@@ -275,11 +277,11 @@ export async function runCloudflareTests() {
         1
       );
       assert.strictEqual(
-        calls.filter((c) => c.url === 'https://cafe.example.com/api/print-agent/printing').length,
+        calls.filter((c) => c.url === 'https://platoria-print-agent.workers.dev/api/print-agent/printing').length,
         1
       );
       assert.strictEqual(
-        calls.filter((c) => c.url === 'https://cafe.example.com/api/print-agent/ack').length,
+        calls.filter((c) => c.url === 'https://platoria-print-agent.workers.dev/api/print-agent/ack').length,
         1
       );
 
