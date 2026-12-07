@@ -13,6 +13,8 @@ import { RetryPolicy } from './retry-policy';
 import { Logger } from './logger';
 import { AgentConfig } from './config';
 
+import { HubClient } from './hub-client';
+
 export class JobProcessor {
   private config: AgentConfig;
   private cloudflare: CloudflareClient;
@@ -25,6 +27,8 @@ export class JobProcessor {
   private consecutiveEmptyPolls: number = 0;
   private loopTimer: NodeJS.Timeout | null = null;
   private heartbeatTimer: NodeJS.Timeout | null = null;
+  private hub: HubClient | null = null;
+  private wakeRequested: boolean = false;
 
   constructor(params: {
     config: AgentConfig;
@@ -65,8 +69,41 @@ export class JobProcessor {
     // Start heartbeat every 30 seconds
     this.startHeartbeat();
 
+    // Live push from the Print Hub: claim as soon as a KOT is queued.
+    // Polling keeps running (slowly while connected) as a safety net.
+    this.hub = new HubClient({
+      baseUrl: this.config.platoriaApiUrl,
+      token: this.config.printAgentToken,
+      logger: this.logger,
+      onJobs: () => this.wake(),
+      onStateChange: (connected) => {
+        if (!connected) this.wake(); // back to fast polling right away
+      }
+    });
+    this.hub.start();
+
     // Kick off polling loop
     this.scheduleNextPoll(0);
+  }
+
+  /** Poll now (called on a live push signal). */
+  private wake(): void {
+    if (!this.isRunning) return;
+    if (this.isProcessing) {
+      // A cycle is running: poll again straight after it.
+      this.wakeRequested = true;
+      return;
+    }
+    this.consecutiveEmptyPolls = 0;
+    this.scheduleNextPoll(0);
+  }
+
+  /** Longest wait between empty polls: slow when live push is connected, normal otherwise. */
+  private maxEmptyDelayMs(): number {
+    if (this.hub?.isConnected()) {
+      return Math.max(this.config.maxEmptyPollIntervalMs, this.config.pushFallbackPollMs);
+    }
+    return this.config.maxEmptyPollIntervalMs;
   }
 
   /**
@@ -171,10 +208,12 @@ export class JobProcessor {
       if (!claimResult.job) {
         // Queue is empty: adaptively back off up to maxEmptyPollIntervalMs (e.g. 5-8s)
         this.consecutiveEmptyPolls++;
-        const adaptiveDelay = Math.min(
-          this.config.pollIntervalMs + (this.consecutiveEmptyPolls - 1) * this.config.emptyPollStepMs,
-          this.config.maxEmptyPollIntervalMs
-        );
+        const adaptiveDelay = this.hub?.isConnected()
+          ? this.maxEmptyDelayMs()
+          : Math.min(
+              this.config.pollIntervalMs + (this.consecutiveEmptyPolls - 1) * this.config.emptyPollStepMs,
+              this.config.maxEmptyPollIntervalMs
+            );
         this.logger.debug(
           `No pending KOT jobs (empty streak: ${this.consecutiveEmptyPolls}). Next poll in ${(adaptiveDelay / 1000).toFixed(1)}s`
         );
@@ -194,6 +233,10 @@ export class JobProcessor {
       this.logger.error(`Error in polling loop: ${err.message}. Backing off for ${Math.round(nextDelay / 1000)}s`);
     } finally {
       this.isProcessing = false;
+      if (this.wakeRequested) {
+        this.wakeRequested = false;
+        nextDelay = Math.min(nextDelay, 250);
+      }
       this.scheduleNextPoll(nextDelay);
     }
   }
@@ -306,5 +349,8 @@ export class JobProcessor {
       clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;
     }
+
+    this.hub?.stop();
+    this.hub = null;
   }
 }

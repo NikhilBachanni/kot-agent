@@ -35,6 +35,8 @@ export interface AgentConfig {
   maxEmptyPollIntervalMs: number;
   emptyPollStepMs: number;
   configRefreshIntervalMs?: number;
+  /** Poll interval while live push is connected (safety net only). */
+  pushFallbackPollMs: number;
   httpTimeoutMs: number;
   maxAttempts: number;
   logLevel: 'debug' | 'info' | 'warn' | 'error';
@@ -122,6 +124,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AgentConfig {
   );
   const emptyPollStepMs = Math.max(250, parseInt(env.EMPTY_POLL_STEP_MS || '1000', 10) || 1000);
   const configRefreshIntervalMs = Math.max(10000, parseInt(env.CONFIG_REFRESH_INTERVAL_MS || '30000', 10) || 30000);
+  const pushFallbackPollMs = Math.max(10000, parseInt(env.PUSH_FALLBACK_POLL_MS || '45000', 10) || 45000);
   const httpTimeoutMs = Math.max(2000, parseInt(env.HTTP_TIMEOUT_MS || '10000', 10) || 10000);
   const maxAttempts = Math.max(1, parseInt(env.MAX_ATTEMPTS || '3', 10) || 3);
 
@@ -153,6 +156,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AgentConfig {
     maxEmptyPollIntervalMs,
     emptyPollStepMs,
     configRefreshIntervalMs,
+    pushFallbackPollMs,
     httpTimeoutMs,
     maxAttempts,
     logLevel,
